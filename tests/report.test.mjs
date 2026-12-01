@@ -450,3 +450,34 @@ test('renderReport formats: both is the legacy output, json is the block only', 
   assert.equal(parseFormat([]), 'both');
   assert.equal(parseFormat(['--format', 'bogus']), 'both');
 });
+
+// S1: the session's first rate-limit reading is passed through as a raw fact.
+const firstRes = {
+  ...collectorRes,
+  firstRateLimits: {
+    five_hour: { used_percentage: 12, resets_at: '2026-07-07T14:30:00.000Z' },
+    seven_day: { used_percentage: 58, resets_at: '2026-07-10T17:00:00.000Z' },
+  },
+  firstAt: '2026-07-07T09:15:00.000Z',
+};
+
+test('JSON carries first_rate_limits and first_at unchanged', () => {
+  const { json } = assembleReport(firstRes, NOW);
+  assert.deepEqual(json.first_rate_limits, firstRes.firstRateLimits);
+  assert.equal(json.first_at, '2026-07-07T09:15:00.000Z');
+  const { json: none } = assembleReport(collectorRes, NOW);
+  assert.equal(none.first_rate_limits, null);
+  assert.equal(none.first_at, null);
+});
+
+test('human block shows the first reading only when there is one', () => {
+  const { human } = assembleReport(firstRes, NOW);
+  assert.match(human, /^First reading: 5h 12% · 7d 58% at 2026-07-07 09:15$/m);
+  assert.doesNotMatch(assembleReport(collectorRes, NOW).human, /First reading/);
+});
+
+test('the first-reading line passes the denylist', () => {
+  const { human, brief } = assembleReport(firstRes, NOW);
+  for (const re of [/should/i, /recommend/i, /\bpressure\b/i, /traffic.light/i])
+    assert.doesNotMatch(`${human}\n${brief}`, re);
+});

@@ -158,8 +158,9 @@ Source: collector · snapshot 3s old
 
 The report returns two shapes of the same reading: the human summary above, and the
 machine-readable JSON an agent branches on (abbreviated here to the fields rules use — the
-full block also carries the token breakdown, `resets_at` timestamps, `model`, and
-`session_selection`):
+full block also carries the token breakdown, `resets_at` timestamps, `model`,
+`session_selection`, and `first_rate_limits` / `first_at`, the first 5h/7d reading the
+collector saw in this session):
 
 ```json
 {

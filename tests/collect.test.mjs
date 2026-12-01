@@ -253,3 +253,72 @@ test('runCli reads the auto-compact window from the config dir settings', async 
   assert.equal(snap.context.auto_compact_window, 400000);
   assert.equal(snap.context.auto_compact_window_source, 'user');
 });
+
+// S1: the first rate-limit reading this session's collector saw is kept as a raw fact.
+test('buildSnapshot sets first_rate_limits and first_at on the first reading', () => {
+  const s = buildSnapshot({ ...stdin, session_id: 'sid-f' }, 1751895000000);
+  assert.deepEqual(s.first_rate_limits, s.rate_limits);
+  assert.equal(s.first_at, new Date(1751895000000).toISOString());
+});
+
+test('buildSnapshot keeps the previous first reading of the same session', () => {
+  const first = buildSnapshot({ ...stdin, session_id: 'sid-f' }, 1000);
+  const later = {
+    ...stdin,
+    session_id: 'sid-f',
+    rate_limits: {
+      five_hour: { used_percentage: 40, resets_at: 1751898600 },
+      seven_day: { used_percentage: 70, resets_at: 1752166800 },
+    },
+  };
+  const s = buildSnapshot(later, 2000, undefined, first);
+  assert.equal(s.rate_limits.five_hour.used_percentage, 40);
+  assert.equal(s.first_rate_limits.five_hour.used_percentage, 25);
+  assert.equal(s.first_rate_limits.seven_day.used_percentage, 61);
+  assert.equal(s.first_at, new Date(1000).toISOString());
+});
+
+test('buildSnapshot waits for the first reading that has rate_limits (API key, early ticks)', () => {
+  const bare = { session_id: 'sid-k', context_window: {} };
+  const s1 = buildSnapshot(bare, 1000);
+  assert.equal(s1.first_rate_limits, null);
+  assert.equal(s1.first_at, null);
+  const s2 = buildSnapshot(bare, 2000, undefined, s1);
+  assert.equal(s2.first_rate_limits, null);
+  const s3 = buildSnapshot({ ...stdin, session_id: 'sid-k' }, 3000, undefined, s2);
+  assert.equal(s3.first_rate_limits.five_hour.used_percentage, 25);
+  assert.equal(s3.first_at, new Date(3000).toISOString());
+});
+
+test('buildSnapshot never carries a first reading across sessions', () => {
+  const other = buildSnapshot({ ...stdin, session_id: 'sid-a' }, 1000);
+  const s = buildSnapshot({ ...stdin, session_id: 'sid-b' }, 2000, undefined, other);
+  assert.equal(s.first_at, new Date(2000).toISOString());
+  // No session id: the shared 'unknown' file must not hand one session's reading to another.
+  const noId = buildSnapshot({ ...stdin }, 3000, undefined, buildSnapshot({ ...stdin }, 1000));
+  assert.equal(noId.first_at, new Date(3000).toISOString());
+});
+
+test('runCli carries the first reading over later writes of the same session', async () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-first-'));
+  const tick = async (now, five) =>
+    runCli({
+      argv: ['node', 'collect', '--silent'],
+      now,
+      readInput: async () =>
+        JSON.stringify({
+          ...stdin,
+          session_id: 'sid-first',
+          rate_limits: { ...stdin.rate_limits, five_hour: { used_percentage: five, resets_at: 1 } },
+        }),
+      env: { CLAUDE_CONFIG_DIR: cfg },
+    });
+  await tick(0, 10);
+  await tick(60_000, 30); // past the write throttle, content changed
+  const snap = JSON.parse(
+    fs.readFileSync(path.join(cfg, 'ctx-meter', 'snapshot-sid-first.json'), 'utf8'),
+  );
+  assert.equal(snap.rate_limits.five_hour.used_percentage, 30);
+  assert.equal(snap.first_rate_limits.five_hour.used_percentage, 10);
+  assert.equal(snap.first_at, new Date(0).toISOString());
+});

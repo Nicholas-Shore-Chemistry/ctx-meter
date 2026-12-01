@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- **First reading per session.** The snapshot keeps `first_rate_limits` (the same shape as
+  `rate_limits`) and `first_at` (ISO): the first reading with rate limits this session's
+  collector saw. Set once, then carried over on every later write; never taken from another
+  session's snapshot or from the shared file of a session without an id. The report's JSON
+  shows both fields (also in the stale states; `null` when not set up), and the human block
+  adds `First reading: 5h x% · 7d y% at <local date and time>`. The 5h and 7d windows are
+  plan-wide, so this lets a reader tell a rise inside a session from one between sessions.
+  The statusline line and the brief format are unchanged.
+
 ## 0.5.0
 
 - **`ctx-check.mjs --usage`.** Adds five fields to the JSON, from one full pass over the
