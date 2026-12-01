@@ -41,14 +41,34 @@ function buildRateLimits(rl) {
   return { five_hour: five, seven_day: seven };
 }
 
+// The first reading with rate limits this session's collector saw: kept from `previous`
+// (this session's last snapshot) once set, else taken from the current reading. A
+// previous snapshot of another session, or one with no session id (the shared 'unknown'
+// file), never hands its reading over.
+function firstReading(current, sessionId, previous) {
+  const same = sessionId && previous?.session_id === sessionId;
+  if (same && previous.first_rate_limits && typeof previous.first_at === 'string') {
+    return { first_rate_limits: previous.first_rate_limits, first_at: previous.first_at };
+  }
+  return current.rate_limits
+    ? { first_rate_limits: current.rate_limits, first_at: current.updated_at }
+    : { first_rate_limits: null, first_at: null };
+}
+
 // `autoCompact` is readAutoCompactWindow()'s result; Claude Code does not put the
 // auto-compact window on stdin, so the caller reads it from settings and passes it in.
-export function buildSnapshot(stdin, now, autoCompact = { tokens: null, source: null }) {
+// `previous` is this session's snapshot on disk (or null), read for the first reading.
+export function buildSnapshot(
+  stdin,
+  now,
+  autoCompact = { tokens: null, source: null },
+  previous = null,
+) {
   const cw = stdin?.context_window ?? {};
   const usage = cw.current_usage ?? {};
   const windowSize = num(cw.context_window_size);
   const used = usedTokens(usage);
-  return {
+  const snapshot = {
     updated_at: new Date(now).toISOString(),
     model: { id: str(stdin?.model?.id), display_name: str(stdin?.model?.display_name) },
     context: {
@@ -67,6 +87,15 @@ export function buildSnapshot(stdin, now, autoCompact = { tokens: null, source: 
     transcript_path: str(stdin?.transcript_path) || null,
     session_id: str(stdin?.session_id) || null,
   };
+  return { ...snapshot, ...firstReading(snapshot, snapshot.session_id, previous) };
+}
+
+function readPrevious(snapPath, deps) {
+  try {
+    return JSON.parse(deps.readFileSync(snapPath, 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 // Countdown to a rate-limit reset, rounded to the minute like the report's resetsInSeconds
@@ -116,10 +145,15 @@ export async function runCli({
   const silent = argv.includes('--silent');
   // readStdin is guarded (returns '' on a stream error) and parseStdinJson falls back to {}.
   const stdin = parseStdinJson(await readInput());
-  const snapshot = buildSnapshot(stdin, now, readAutoCompactWindow({ stdin, env }));
   // Key by this session's id (from stdin) so concurrent same-account sessions each
   // write their own file instead of thrashing one shared snapshot.
-  const snapPath = snapshotPath(snapshot.session_id, env);
+  const snapPath = snapshotPath(str(stdin?.session_id) || null, env);
+  const snapshot = buildSnapshot(
+    stdin,
+    now,
+    readAutoCompactWindow({ stdin, env }),
+    readPrevious(snapPath, deps),
+  );
   // Surface a genuine persistence FAILURE as a fact — not advice — so it has a discovery
   // path: if writes silently fail (read-only/full FS), the report reads "not set up" no
   // matter how healthy this line looks. writeSnapshot returns 'failed' only on a real

@@ -68,6 +68,7 @@ export function resolveReport({
       sessionSelection: identified ? 'session_id' : 'unverified-snapshot',
       snapshotAgeSeconds: read.ageSeconds,
       setupRequired: false,
+      ...firstOf(s),
     };
   }
 
@@ -137,6 +138,7 @@ export function resolveReport({
       sessionSelection,
       snapshotAgeSeconds: staleAge,
       setupRequired: false,
+      ...firstOf(staleSnapshot),
     };
   }
 
@@ -155,7 +157,14 @@ export function resolveReport({
     sessionSelection,
     snapshotAgeSeconds: staleAge,
     setupRequired: false,
+    ...firstOf(staleSnapshot),
   };
+}
+
+// The session's first rate-limit reading, a past fact: passed through as stored, in the
+// stale states too (it does not age).
+function firstOf(s) {
+  return { firstRateLimits: s?.first_rate_limits ?? null, firstAt: s?.first_at ?? null };
 }
 
 const COLD_START_HUMAN = `ctx-meter — collector not configured
@@ -266,6 +275,8 @@ function buildJson(r, now) {
     rate_limits_status: r.rateLimitsStatus,
     setup_required: !!r.setupRequired,
     snapshot_age_seconds: r.snapshotAgeSeconds,
+    first_rate_limits: r.firstRateLimits ?? null,
+    first_at: r.firstAt ?? null,
     generated_at: new Date(now).toISOString(),
   };
   if (r.sessionSelection) json.session_selection = r.sessionSelection;
@@ -348,8 +359,21 @@ function buildHuman(r, now) {
   lines.push(
     `Cost: ${r.cost != null ? `$${r.cost.toFixed(2)}` : 'unavailable'} · Compactions: ${r.compactions ?? 'unavailable'}`,
   );
+  const first = firstLine(r);
+  if (first) lines.push(first);
   lines.push(sourceLine(r));
   return lines.join('\n');
+}
+
+// "First reading: 5h 12% · 7d 58% at 2026-07-07 09:15" (local time), or null.
+function firstLine(r) {
+  const f = r.firstRateLimits;
+  const ms = Date.parse(r.firstAt ?? '');
+  if (!f || !Number.isFinite(ms)) return null;
+  const pct = (w) => (w?.used_percentage == null ? 'n/a' : `${w.used_percentage}%`);
+  const d = new Date(ms);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `First reading: 5h ${pct(f.five_hour)} · 7d ${pct(f.seven_day)} at ${day} ${clockHM(d)}`;
 }
 
 // Compact duration for the brief form: 3d17h, 4h48m, 12m.

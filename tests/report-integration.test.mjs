@@ -310,3 +310,34 @@ test('stale snapshot, no transcript: auto-compact window survives from the snaps
   assert.equal(json.context.auto_compact_window, 400000);
   assert.equal(json.context.auto_compact_headroom_tokens, 108000); // capped at the 200k model window
 });
+
+test('S1 seam: the first reading round-trips collector -> snapshot -> report JSON', () => {
+  const dir = tmpDir('first');
+  const sid = 'sid-first';
+  const first = buildSnapshot({ ...stdin, session_id: sid }, NOW);
+  const later = buildSnapshot(
+    {
+      ...stdin,
+      session_id: sid,
+      rate_limits: {
+        ...stdin.rate_limits,
+        five_hour: { used_percentage: 40, resets_at: 1751898600 },
+      },
+    },
+    NOW + 1000,
+    undefined,
+    first,
+  );
+  assert.equal(writeSnap(dir, sid, later, NOW + 1000), 'written');
+  const res = resolveReport({
+    now: NOW + 2000,
+    sessionId: sid,
+    snapshotDir: dir,
+    deps: fs,
+    env: {},
+  });
+  const { json } = assembleReport(res, NOW + 2000);
+  assert.equal(json.rate_limits.five_hour.used_percentage, 40);
+  assert.equal(json.first_rate_limits.five_hour.used_percentage, 25);
+  assert.equal(json.first_at, new Date(NOW).toISOString());
+});

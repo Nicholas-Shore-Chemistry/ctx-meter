@@ -32,6 +32,13 @@ list. `human` is the prose block.
 - **rate_limits.five_hour / seven_day** — subscription usage windows, each with
   `used_percentage`, `resets_at` (ISO), and `resets_in_seconds`. Present only for
   Pro/Max accounts after the first API response; otherwise `null`.
+- **first_rate_limits / first_at** — the first `rate_limits` reading this session's
+  collector saw (same shape as stored in the snapshot: `used_percentage` and
+  `resets_at` per window) and its ISO time. Written once, then kept; `null` until a
+  reading carries rate limits, and in the not-set-up state. A past fact, so it is
+  also reported while the snapshot is stale. The 5h and 7d windows are plan-wide:
+  the rise from this reading includes use outside this session. The human block adds
+  a `First reading:` line when it is set.
 - **cost_usd** — session cost in USD, or `null` when unavailable.
 - **compactions** — number of compaction boundaries in the transcript.
 - **source** — `collector` (a fresh snapshot, or — while idle — the stale
